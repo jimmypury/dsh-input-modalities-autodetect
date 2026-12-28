@@ -1,0 +1,4 @@
+- insert:
+    - id: input-modalities-autodetect
+      name: '@jimmypury/dsh-input-modalities-autodetect'
+      config: {}

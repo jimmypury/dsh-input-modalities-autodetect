@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "模型输入类型自动探测",
+    "description": "启用或保存模型后，按供应商列表自动补全第三方模型的文本和图片输入类型。保留手动设置。发送 /modalities 查看结果，发送 /modalities refresh 重新探测。"
+  }
+}

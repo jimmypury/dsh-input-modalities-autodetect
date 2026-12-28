@@ -1,0 +1,98 @@
+name: CI and release
+on:
+  push:
+    branches: ['**']
+    tags: ['v*.*.*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Test and verify distribution
+        run: |
+          for file in *.js test/*.js; do node --check "$file"; done
+          npm test
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+          fi
+          mkdir dist
+          npm pack --ignore-scripts --pack-destination dist
+          cd dist
+          sha256sum *.tgz > SHA256SUMS
+          tar -xzf *.tgz
+          diff -u <(printf 'package/%s\n' LICENSE README.md cordis.patch.yml detect.js icon.svg index.js locale/en.json locale/zh.json package.json | LC_ALL=C sort) <(tar -tzf *.tgz | LC_ALL=C sort)
+          node --input-type=module -e 'import { apply } from "./package/index.js"; if (typeof apply !== "function") process.exit(1)'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.node == 26
+        with:
+          name: distribution
+          path: |
+            dist/*.tgz
+            dist/SHA256SUMS
+
+  release:
+    needs: test
+    if: github.repository == 'jimmypury/dsh-input-modalities-autodetect' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distribution
+      - name: Release verified package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check SHA256SUMS
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "DSH Input Modalities Autodetect $GITHUB_REF_NAME" --notes '自动探测第三方模型的文本和图片输入类型。下载压缩包并核验 SHA256SUMS，解压后在 DSH 插件管理器选择 package 目录。' *.tgz SHA256SUMS
+          fi
+          gh release download "$GITHUB_REF_NAME" --dir published --pattern '*.tgz'
+          (cd published && sha256sum --check ../SHA256SUMS)
+
+  npm:
+    needs: release
+    if: vars.NPM_TRUSTED_PUBLISHING == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distribution
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Publish with npm trusted publishing
+        run: |
+          sha256sum --check SHA256SUMS
+          spec="@jimmypury/dsh-input-modalities-autodetect@${GITHUB_REF_NAME#v}"
+          if ! npm view "$spec" version --prefer-online; then
+            npm publish ./*.tgz --access public --ignore-scripts --provenance
+          fi
+          mkdir published
+          cd published
+          npm pack "$spec" --ignore-scripts --prefer-online
+          sha256sum --check ../SHA256SUMS

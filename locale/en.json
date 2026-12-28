@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Model input detection",
+    "description": "Detect and save text and image inputs for custom models from provider listings on activation and after model settings change. Manual choices are preserved. Use /modalities to see results or /modalities refresh to scan again."
+  }
+}
