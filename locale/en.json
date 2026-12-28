@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Model input detection",
-    "description": "Detect and save text and image inputs for custom models from provider listings on activation and after model settings change. Manual choices are preserved. Use /modalities to see results or /modalities refresh to scan again."
+    "description": "Detect text and image inputs on activation and after saving models. Missing provider declarations fall back to models.dev, then the local pi-ai catalog. Manual choices are preserved. Use /modalities to see sources or /modalities refresh to clear the caches and scan again."
   }
 }

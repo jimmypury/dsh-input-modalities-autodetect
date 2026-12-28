@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { providerInputs } from './detect.js'
+import { createCatalogs } from './catalog.js'
 
 export const inject = ['settings', 'llm', 'credentials', 'piAiProviders', 'commands', 'storage']
 const ns = 'llm-pi-ai'
@@ -9,7 +10,7 @@ const supported = new Set(['openai-responses', 'openai-completions', 'anthropic-
 const keyOf = (provider, id) => createHash('sha256').update(JSON.stringify([provider, id])).digest('hex')
 const same = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i])
 
-export async function scan(ctx, signal, previous = {}) {
+export async function scan(ctx, signal, previous = {}, catalogs = createCatalogs(ctx.llm)) {
   const section = sectionOf(ctx)
   if (!section?.value?.providers) throw new Error('Missing pi-ai settings')
   const records = {}, report = [], ops = []
@@ -27,22 +28,39 @@ export async function scan(ctx, signal, previous = {}) {
       const key = keyOf(provider, id)
       const item = { label: `${provider}/${id}`, value: input }
       report.push(item)
-      if (input?.length && !same(input, previous[key])) {
+      // Version 1.0 saved bare arrays. Its only source was the provider API.
+      const saved = previous[key]
+      const old = Array.isArray(saved) ? { source: 'api', value: saved } : saved
+      if (input?.length && !same(input, old?.value)) {
         item.note = '保留手动设置'
         continue
       }
-      if (input?.length) records[key] = input
+      if (input?.length) {
+        records[key] = old
+        item.source = old.source
+      }
       if (!listing && !unavailable) {
         try { listing = await providerInputs(profile, ctx.credentials, signal) }
         catch { signal.throwIfAborted(); unavailable = true }
       }
-      const value = listing?.get(id)
-      if (!value) {
-        item.note = unavailable ? '列表不可用，保留原设置' : '无明确声明，保留原设置'
+      const declared = listing?.get(id)
+      const blocked = listing?.has(id) && !declared
+      let result = declared && { source: 'api', value: declared }
+      if (!result && !blocked && !route.error && item.source !== 'api') {
+        result = await catalogs.resolve(provider, id, signal, item.source)
+      }
+      if (!result?.value) {
+        if (blocked) item.note = '输入声明冲突或不兼容，保留原设置'
+        else if (result?.note) item.note = result.note
+        else if (unavailable) item.note = '列表不可用，保留原设置'
+        else if (item.source === 'api') item.note = '保留上次供应商声明'
+        else item.note = '无明确声明，保留原设置'
         item.skipped = true
         continue
       }
-      records[key] = value
+      const { source, value } = result
+      records[key] = result
+      item.source = source
       item.value = value
       item.changed = !same(input, value)
       item.note = item.changed ? '已更新' : '已同步'
@@ -69,7 +87,8 @@ function present(result, arg) {
   else if (rows.length > 10) lines.push('仅显示前 10 条，请输入更完整的模型 ID 缩小范围。')
   for (const row of rows.slice((page - 1) * 10, page * 10)) {
     const inputs = row.value?.map(v => v === 'image' ? '图片' : '文本').join(' + ') || '继承默认值'
-    lines.push(`${row.label.replace(/[\r\n\t]/g, ' ')} · ${inputs} · ${row.note}`)
+    const source = row.source === 'api' ? '供应商' : row.source
+    lines.push([row.label.replace(/[\r\n\t]/g, ' '), inputs, source, row.note].filter(Boolean).join(' · '))
   }
   if (!query && page < pages) lines.push(`下一页 /modalities ${page + 1}`)
   lines.push('查找 /modalities find 关键词　重新探测 /modalities refresh')
@@ -79,6 +98,7 @@ function present(result, arg) {
 export function apply(ctx) {
   const controller = new AbortController()
   const { signal } = controller
+  const catalogs = createCatalogs(ctx.llm)
   let latest, timer, queue = Promise.resolve()
   function enqueue(fn) {
     const run = queue.then(() => { signal.throwIfAborted(); return fn() })
@@ -91,7 +111,7 @@ export function apply(ctx) {
     const store = await ctx.storage.backend.get('json').kv.open(descriptor)
     try {
       const previous = (await store.loadAll()).global ?? {}
-      const next = await scan(ctx, stop, previous)
+      const next = await scan(ctx, stop, previous, catalogs)
       if (JSON.stringify(previous) !== JSON.stringify(next.records)) await store.setGlobal(next.records)
       stop.throwIfAborted()
       const section = sectionOf(ctx)
@@ -126,6 +146,7 @@ export function apply(ctx) {
       stop.throwIfAborted()
       const arg = rawInput.trim()
       if (!/^(?:refresh|\d+|find .+)?$/.test(arg)) return { kind: 'error', text: '用法 /modalities [页码 | find 关键词 | refresh]' }
+      if (arg === 'refresh') catalogs.clear()
       if (arg === 'refresh' || !latest || latest.revision !== sectionOf(ctx)?.revision) await refresh(stop)
       return present(latest, arg === 'refresh' ? '' : arg)
     }).catch(() => ({ kind: 'error', text: '探测未完成，请检查供应商设置和本地存储后发送 /modalities refresh。' }))

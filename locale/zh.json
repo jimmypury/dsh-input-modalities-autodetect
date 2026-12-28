@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "模型输入类型自动探测",
-    "description": "启用或保存模型后，按供应商列表自动补全第三方模型的文本和图片输入类型。保留手动设置。发送 /modalities 查看结果，发送 /modalities refresh 重新探测。"
+    "description": "启用或保存模型后自动补全文本和图片输入类型。保留手动设置，供应商未声明时依次查询 models.dev 和本地 pi-ai 目录。发送 /modalities 查看结果及来源，发送 /modalities refresh 清空目录缓存并按需重新探测。"
   }
 }

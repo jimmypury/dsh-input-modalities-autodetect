@@ -1,7 +1,7 @@
 {
   "name": "@jimmypury/dsh-input-modalities-autodetect",
-  "version": "1.0.0",
-  "description": "Detect text and image inputs for DeepSeek Harness models from provider metadata.",
+  "version": "1.1.0",
+  "description": "Detect text and image inputs for DeepSeek Harness using provider metadata, models.dev and the built-in pi-ai catalog.",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
@@ -15,7 +15,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "detect.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "LICENSE", "README.md"],
+  "files": ["index.js", "detect.js", "catalog.js", "cordis.patch.yml", "locale/*.json", "icon.svg", "LICENSE", "README.md"],
   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
   "publishConfig": { "access": "public" },
   "scripts": { "test": "node --test" }

@@ -1,5 +1,5 @@
 // Only input declarations count. An image generator may accept text alone.
-export function detect(row) {
+function declaration(row) {
   if (!row || typeof row !== 'object') return
   const lists = [row.modalities?.input, row.input_modalities, row.inputModalities,
     row.architecture?.input_modalities, row.capabilities?.input_modalities, row.input]
@@ -12,13 +12,20 @@ export function detect(row) {
     const supported = ['text', 'image'].filter(v => types.includes(v))
     if (supported.length) declarations.add(supported.join(','))
   }
-  if (declarations.size > 1 || new Set(flags).size > 1) return
+  // undefined means missing metadata. null means contradictory or unsupported
+  // input declarations, which must block less specific catalog answers.
+  if (declarations.size > 1 || new Set(flags).size > 1) return null
   const value = declarations.values().next().value?.split(',')
   if (value) {
     if (!flags.length || value.includes('image') === flags[0]) return value
-  } else if (flags.length && !lists.some(Array.isArray)) {
+  } else if (flags.length && !lists.some(list => Array.isArray(list) && list.length)) {
     return flags[0] ? ['text', 'image'] : ['text']
   }
+  if (lists.some(list => Array.isArray(list) && list.length)) return null
+}
+
+export function detect(row) {
+  return declaration(row) ?? undefined
 }
 
 export function parseListing(body, google = false) {
@@ -30,7 +37,9 @@ export function parseListing(body, google = false) {
   for (const [key, row] of entries) {
     if (typeof key !== 'string' || !key) continue
     const id = google ? key.replace(/^models\//, '') : key
-    const value = detect(row)
+    const inputs = declaration(row)
+    if (inputs === undefined) continue
+    const value = inputs ?? undefined
     // Conflicting duplicate IDs must not become order-dependent.
     if (map.has(id) && String(map.get(id)) !== String(value)) map.set(id, undefined)
     else map.set(id, value)
@@ -58,6 +67,10 @@ export async function providerInputs(profile, credentials, signal) {
     else if (google) headers.set('x-goog-api-key', key)
     else headers.set('authorization', `Bearer ${key}`)
   }
+  return parseListing(await fetchJson(url, headers, signal), google)
+}
+
+export async function fetchJson(url, headers, signal, maxBytes = 16 * 1024 * 1024) {
   const response = await fetch(url, {
     headers, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8000)])
   })
@@ -69,8 +82,8 @@ export async function providerInputs(profile, credentials, signal) {
   const chunks = []
   for await (const chunk of response.body) {
     size += chunk.byteLength
-    if (size > 16 * 1024 * 1024) throw new Error('Listing too large')
+    if (size > maxBytes) throw new Error('Listing too large')
     chunks.push(chunk)
   }
-  return parseListing(JSON.parse(Buffer.concat(chunks).toString()), google)
+  return JSON.parse(Buffer.concat(chunks).toString())
 }
